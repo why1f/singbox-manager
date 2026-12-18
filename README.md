@@ -71,7 +71,40 @@ sb      # 进 TUI
 | `u` | 卸载（保留 `/etc/sing-box` 配置） |
 | `R` | 刷新状态 |
 
-**v2ray_api 版**是本仓库 GitHub Actions 每天基于 upstream [SagerNet/sing-box](https://github.com/SagerNet/sing-box) 自动构建的，tag 形如 `singbox-vX.Y.Z`。与官方 release 的唯一区别是启用了 `with_v2ray_api` build tag + `with_purego`（让 naive 免 CGO）。
+**v2ray_api 版**由本仓库 GitHub Actions 基于 upstream [SagerNet/sing-box](https://github.com/SagerNet/sing-box) 源码构建，tag 形如 `singbox-vX.Y.Z`。构建时沿用 upstream 默认 build tags，追加 `with_v2ray_api`（流量统计）与 `with_purego`（让 naive 免 CGO）。
+
+#### 手动构建正式版或测试版
+
+打开仓库 **Actions → build-singbox → Run workflow**：
+
+| 参数 | 作用 |
+|---|---|
+| `version` | 指定上游已发布的 tag（可省略开头的 `v`）；填写后优先使用该版本 |
+| `channel` | `version` 留空时，`stable` 取最新正式版，`prerelease` 取发布时间最新的测试版（Alpha / Beta / RC） |
+| `force` | 勾选后重新构建并覆盖本仓库中同 tag 的 Release；默认跳过已存在的版本 |
+
+生成的 Release 会跟随上游标记为正式版或 Pre-release，均不占用本仓库的 Latest 标记。
+
+#### 每日定时构建开关
+
+每日构建由独立的 **build-singbox-daily** 工作流负责，复用 `build-singbox` 的构建流程，无需设置仓库变量。
+
+在仓库 **Actions → build-singbox-daily → 右上角 ⋯** 中控制：
+
+- **Disable workflow**：关闭每日构建。
+- **Enable workflow**：恢复每日构建。
+
+新工作流合入默认分支后通常默认启用；只想手动构建时，先将 `build-singbox-daily` 禁用即可。启用后每天 **UTC 08:17（北京时间 16:17）** 同时检查最新正式版和最新测试版，每个版本已存在则分别跳过构建；GitHub 实际调度可能延迟。两个通道独立构建，其中一个失败不会取消另一个。
+
+也可以在 **build-singbox-daily → Run workflow** 中选择本次运行的 `channel`：
+
+| 选项 | 构建范围 |
+|---|---|
+| `stable` | 最新正式版 |
+| `prerelease` | 最新测试版（Alpha / Beta / RC） |
+| `both`（默认） | 最新正式版和最新测试版 |
+
+**手动选择只对本次运行生效，GitHub 不会保存为后续定时任务的设置；定时运行始终默认 `both`。Run workflow 只会立即执行一次，不会切换定时开关。** `build-singbox` 本身没有定时触发器，始终可用于手动选择正式版、测试版或指定版本。
 
 > 小知识：sing-box 官方 release 为了轻量默认**不启用** `with_v2ray_api`，而这是流量统计 gRPC 接口所必需的。所以要么用本项目构建的版本，要么自己从源码编。
 

@@ -1,13 +1,36 @@
 name: build-singbox
 
 on:
-  schedule:
-    - cron: "17 8 * * *"      # 每天 UTC 08:17 检查一次
+  workflow_call:
+    inputs:
+      version:
+        description: "指定上游 sing-box tag；留空按 channel 选择最新版本"
+        type: string
+        required: false
+        default: ""
+      channel:
+        description: "version 留空时使用 stable 或 prerelease"
+        type: string
+        required: false
+        default: stable
+      force:
+        description: "即使 release 已存在也重建"
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
     inputs:
       version:
-        description: "强制构建指定 sing-box tag (例如 v1.10.3；留空则取 upstream latest)"
+        description: "指定 sing-box tag（例如 v1.14.0-alpha.1）；留空按 channel 选择最新版本"
         required: false
+        type: string
+      channel:
+        description: "version 留空时构建哪个版本"
+        type: choice
+        options:
+          - stable
+          - prerelease
+        default: stable
       force:
         description: "即使 release 已存在也重建（会覆盖同 tag 的 release）"
         type: boolean
@@ -20,25 +43,60 @@ jobs:
   resolve:
     runs-on: ubuntu-latest
     outputs:
-      version:  ${{ steps.pick.outputs.version }}
-      tag:      ${{ steps.pick.outputs.tag }}
-      skip:     ${{ steps.check.outputs.skip }}
+      version:    ${{ steps.pick.outputs.version }}
+      tag:        ${{ steps.pick.outputs.tag }}
+      prerelease: ${{ steps.pick.outputs.prerelease }}
+      skip:       ${{ steps.check.outputs.skip }}
     steps:
-      - id: pick
+      - name: Select upstream release
+        id: pick
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel || 'stable' }}
+        shell: bash
         run: |
-          if [ -n "${{ github.event.inputs.version }}" ]; then
-            V="${{ github.event.inputs.version }}"
+          set -euo pipefail
+          if [ -n "$REQUESTED_VERSION" ]; then
+            V="$REQUESTED_VERSION"
+            case "$V" in v*) ;; *) V="v$V";; esac
+            if [[ ! "$V" =~ ^v[0-9][0-9A-Za-z.+-]*$ ]]; then
+              echo "::error::无效的 sing-box tag: $V"
+              exit 1
+            fi
+            RELEASE=$(gh api "repos/SagerNet/sing-box/releases/tags/$V")
           else
-            V=$(curl -fsSL https://api.github.com/repos/SagerNet/sing-box/releases/latest | jq -r .tag_name)
+            case "$CHANNEL" in
+              stable)
+                RELEASE=$(gh api repos/SagerNet/sing-box/releases/latest)
+                ;;
+              prerelease)
+                # 分页遍历，按发布时间选最新测试版，排除草稿。
+                RELEASE=$(gh api --paginate --slurp 'repos/SagerNet/sing-box/releases?per_page=100' \
+                  | jq -e '[.[][] | select(.prerelease == true and .draft == false)]
+                    | max_by(.published_at) // error("未找到已发布的 sing-box 测试版")')
+                ;;
+              *)
+                echo "::error::未知版本通道: $CHANNEL"
+                exit 1
+                ;;
+            esac
           fi
-          case "$V" in v*) ;; *) V="v$V";; esac
-          echo "version=$V"          >> "$GITHUB_OUTPUT"
-          echo "tag=singbox-$V"      >> "$GITHUB_OUTPUT"
+          V=$(jq -er '.tag_name | select(type == "string" and length > 0)' <<< "$RELEASE")
+          if [[ ! "$V" =~ ^v[0-9][0-9A-Za-z.+-]*$ ]]; then
+            echo "::error::上游返回无效的 sing-box tag: $V"
+            exit 1
+          fi
+          PRERELEASE=$(jq -r '.prerelease == true' <<< "$RELEASE")
+          echo "version=$V"             >> "$GITHUB_OUTPUT"
+          echo "tag=singbox-$V"         >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "选定 sing-box $V（prerelease=$PRERELEASE）"
 
       - id: check
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FORCE:    ${{ github.event.inputs.force }}
+          FORCE:    ${{ inputs.force }}
         run: |
           TAG="${{ steps.pick.outputs.tag }}"
           if [ "$FORCE" = "true" ]; then
@@ -152,7 +210,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
+          name: singbox-${{ env.VERSION }}-${{ matrix.target }}
           path: |
             dist/*.tar.gz
             dist/sing-box-*
@@ -167,6 +225,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: singbox-${{ needs.resolve.outputs.version }}-*
           path: dist
           merge-multiple: true
       - run: ls -lh dist/
@@ -174,7 +233,7 @@ jobs:
       - name: Delete existing release (for force rebuild)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FORCE:    ${{ github.event.inputs.force }}
+          FORCE:    ${{ inputs.force }}
         run: |
           if [ "$FORCE" = "true" ]; then
             TAG="${{ needs.resolve.outputs.tag }}"
@@ -196,4 +255,5 @@ jobs:
             - `sing-box-<version>-linux-<arch>` — 裸 binary，可直接 `chmod +x` 运行
             - `<...>.sha256` — 校验
           files: dist/*
+          prerelease: ${{ needs.resolve.outputs.prerelease == 'true' }}
           make_latest: "false"

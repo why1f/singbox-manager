@@ -1,0 +1,31 @@
+name: build-singbox-daily
+
+# 在 Actions 页面 Disable / Enable 此工作流，即可关闭 / 开启每日构建。
+on:
+  schedule:
+    - cron: "17 8 * * *"      # 每天 UTC 08:17（北京时间 16:17）
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "本次构建：stable 正式版 / prerelease 测试版 / both 两者（定时运行默认 both）"
+        type: choice
+        options:
+          - both
+          - stable
+          - prerelease
+        default: both
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # 定时事件没有 inputs，默认同时检查正式版和测试版。
+        channel: ${{ fromJSON((inputs.channel == 'both' || inputs.channel == '') && '["stable","prerelease"]' || format('["{0}"]', inputs.channel)) }}
+    uses: ./.github/workflows/build-singbox.yml
+    with:
+      channel: ${{ matrix.channel }}
+      force: false
