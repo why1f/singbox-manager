@@ -3,6 +3,9 @@ use anyhow::{anyhow, Result};
 use std::time::Duration;
 use tonic::transport::{Channel, Endpoint};
 
+// tonic 生成的 RPC 签名由上游决定；仅在生成代码内豁免这两条 lint，
+// 避免新版 Clippy 因 tonic::Status 大小和 async_trait 的 must_use 标记阻断 CI。
+#[allow(clippy::result_large_err, clippy::double_must_use)]
 pub mod proto {
     tonic::include_proto!("v2ray.core.app.stats.command");
 }
